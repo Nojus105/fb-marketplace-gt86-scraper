@@ -27,16 +27,10 @@ class PathConfig:
 
 
 @dataclass(frozen=True)
-class AlertConfig:
-    webhook_url_env: str
-
-
-@dataclass(frozen=True)
 class AppConfig:
     search: SearchConfig
     filters: FilterConfig
     paths: PathConfig
-    alerts: AlertConfig
 
 
 def load_config(path: str | Path = "config.yaml") -> AppConfig:
@@ -49,7 +43,6 @@ def load_config(path: str | Path = "config.yaml") -> AppConfig:
             db_path=Path(raw["paths"]["db_path"]),
             debug_dir=Path(raw["paths"]["debug_dir"]),
         ),
-        alerts=AlertConfig(**raw["alerts"]),
     )
 
 

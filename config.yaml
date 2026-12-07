@@ -75,6 +75,3 @@ paths:
   state_file: "data/fb_state.json"
   db_path: "data/deals.db"
   debug_dir: "debug"
-
-alerts:
-  webhook_url_env: "DISCORD_WEBHOOK_URL"
