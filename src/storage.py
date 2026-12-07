@@ -46,8 +46,8 @@ def upsert_listings(conn: sqlite3.Connection, listings: list[Listing]) -> list[t
         else:
             old_price = float(row["price_eur"])
             conn.execute(
-                "UPDATE listings SET price_eur = ?, raw_price = ?, last_seen = ? WHERE id = ?",
-                (item.price_eur, item.raw_price, now, item.id),
+                "UPDATE listings SET price_eur = ?, raw_price = ?, currency = ?, last_seen = ? WHERE id = ?",
+                (item.price_eur, item.raw_price, item.currency, now, item.id),
             )
             if item.price_eur < old_price:
                 diff = old_price - item.price_eur

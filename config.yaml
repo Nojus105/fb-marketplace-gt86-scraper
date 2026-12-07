@@ -70,6 +70,13 @@ filters:
     - wtb
     - looking for
     - szukam
+    - silnik
+    - motor
+    - engine
+    - variklis
+    - moteur
+    - skrzynia
+    - gearbox
 
 paths:
   state_file: "data/fb_state.json"

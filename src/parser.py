@@ -5,8 +5,12 @@ import requests
 from src.config import FilterConfig, load_config
 
 MODEL_PATTERN = re.compile(r"\b(gt\s?86|brz|fr-?s|zn6|zc6)\b", re.IGNORECASE)
+
 CURRENCY_CODE_PATTERN = re.compile(
-    r"\b(EUR|PLN|GBP|CHF|CZK|SEK|DKK|NOK|HUF|RON|BGN)\b",
+    r"(?<![A-Za-z])("
+    r"EUR|PLN|GBP|CHF|CZK|SEK|DKK|NOK|ISK|HUF|RON|BGN|"
+    r"RSD|BAM|UAH|TRY|ALL|MKD|MDL|USD"
+    r")(?![A-Za-z])",
     re.IGNORECASE,
 )
 
@@ -14,23 +18,52 @@ SYMBOL_TO_CURRENCY = (
     ("€", "EUR"),
     ("£", "GBP"),
     ("zł", "PLN"),
-    ("Kč", "CZK"),
-    ("Ft", "HUF"),
-    ("kr", "SEK"),
+    ("zl", "PLN"),
+    ("kč", "CZK"),
+    ("kc", "CZK"),
+    ("fr.", "CHF"),
+    ("ft", "HUF"),
+    ("лв", "BGN"),
+    ("₴", "UAH"),
+    ("₺", "TRY"),
+    ("дин", "RSD"),
+    ("ден", "MKD"),
+    ("lek", "ALL"),
+    ("$", "USD"),
 )
+
+COUNTRY_TO_CURRENCY = {
+    "PL": "PLN", "GB": "GBP", "UK": "GBP", "CH": "CHF", "LI": "CHF",
+    "CZ": "CZK", "SE": "SEK", "DK": "DKK", "NO": "NOK", "IS": "ISK",
+    "HU": "HUF", "RO": "RON", "BG": "EUR", "RS": "RSD", "BA": "BAM",
+    "UA": "UAH", "TR": "TRY", "AL": "ALL", "MK": "MKD", "MD": "MDL",
+    "DE": "EUR", "FR": "EUR", "IT": "EUR", "ES": "EUR", "NL": "EUR",
+    "BE": "EUR", "AT": "EUR", "LT": "EUR", "LV": "EUR", "EE": "EUR",
+    "FI": "EUR", "IE": "EUR", "PT": "EUR", "GR": "EUR", "SK": "EUR",
+    "SI": "EUR", "HR": "EUR", "LU": "EUR", "MT": "EUR", "CY": "EUR",
+}
 
 FALLBACK_FX_TO_EUR = {
     "EUR": 1.0,
-    "PLN": 0.23,
-    "GBP": 1.18,
-    "CHF": 1.06,
-    "CZK": 0.04,
+    "PLN": 0.235,
+    "GBP": 1.19,
+    "CHF": 1.07,
+    "CZK": 0.040,
     "SEK": 0.088,
     "DKK": 0.134,
     "NOK": 0.085,
+    "ISK": 0.0067,
     "HUF": 0.0025,
     "RON": 0.20,
-    "BGN": 0.51,
+    "BGN": 0.5113,
+    "RSD": 0.0085,
+    "BAM": 0.5113,
+    "UAH": 0.022,
+    "TRY": 0.025,
+    "ALL": 0.010,
+    "MKD": 0.016,
+    "MDL": 0.052,
+    "USD": 0.92,
 }
 
 
@@ -49,11 +82,11 @@ class Listing:
 def fetch_fx_rates() -> dict[str, float]:
     rates = dict(FALLBACK_FX_TO_EUR)
     try:
-        resp = requests.get("https://api.frankfurter.app/latest?from=EUR", timeout=10)
+        resp = requests.get("https://api.frankfurter.dev/v1/latest?base=EUR", timeout=10)
         resp.raise_for_status()
         for currency, per_eur in resp.json().get("rates", {}).items():
             if per_eur:
-                rates[currency] = 1.0 / float(per_eur)
+                rates[currency.upper()] = 1.0 / float(per_eur)
     except Exception:
         pass
     return rates
@@ -64,21 +97,58 @@ def build_junk_pattern(keywords: list[str]) -> re.Pattern:
     return re.compile(r"\b(" + "|".join(escaped) + r")\b", re.IGNORECASE)
 
 
-def detect_currency(price_obj: dict) -> str:
+def _disambiguate_kr(country_code: str, loc_text: str) -> str:
+    if country_code == "DK" or any(w in loc_text for w in ("denmark", "danmark", "copenhagen", "københavn", "aarhus", "odense", "aalborg")):
+        return "DKK"
+    if country_code == "NO" or any(w in loc_text for w in ("norway", "norge", "oslo", "bergen", "trondheim", "stavanger")):
+        return "NOK"
+    if country_code == "IS" or any(w in loc_text for w in ("iceland", "ísland", "reykjavik", "reykjavík")):
+        return "ISK"
+    return "SEK"
+
+
+def detect_currency(price_obj: dict, raw: dict) -> str | None:
     explicit = price_obj.get("currency")
     if explicit:
         return str(explicit).upper()
 
-    formatted = str(price_obj.get("formatted_amount", ""))
+    formatted = str(price_obj.get("formatted_amount", "")).strip()
+    formatted_lower = formatted.lower()
+
     match = CURRENCY_CODE_PATTERN.search(formatted)
     if match:
         return match.group(1).upper()
 
     for symbol, code in SYMBOL_TO_CURRENCY:
-        if symbol in formatted:
+        if symbol in formatted_lower:
             return code
 
-    return "EUR"
+    loc_obj = (raw.get("location") or {}).get("reverse_geocode") or {}
+    country_code = str(loc_obj.get("country_alpha_two") or "").upper()
+    loc_text = " ".join(str(loc_obj.get(k) or "") for k in ("city", "state", "country")).lower()
+
+    if re.search(r"(?<![a-z])kr\.?(?![a-z])", formatted_lower):
+        return _disambiguate_kr(country_code, loc_text)
+
+    if re.search(r"(?<![a-z])lei(?![a-z])", formatted_lower):
+        if country_code == "MD" or any(w in loc_text for w in ("moldova", "chisinau", "chișinău")):
+            return "MDL"
+        return "RON"
+
+    if re.search(r"(?<![a-z])km(?![a-z])", formatted_lower):
+        return "BAM"
+
+    if re.search(r"(?<![a-z])tl(?![a-z])", formatted_lower):
+        return "TRY"
+
+    if country_code in COUNTRY_TO_CURRENCY:
+        return COUNTRY_TO_CURRENCY[country_code]
+
+    # Bare digits with no symbol or country code -> assume EUR only if no letters/symbols exist
+    if formatted and not re.search(r"[^\d\s.,']", formatted):
+        return "EUR"
+
+    return None
 
 
 def normalize_listing(
@@ -93,11 +163,14 @@ def normalize_listing(
 
     price_obj = raw.get("listing_price") or {}
     try:
-        raw_price = float(price_obj.get("amount", 0))
+        raw_price = float(str(price_obj.get("amount", 0)).replace(",", "").replace(" ", ""))
     except (TypeError, ValueError):
         return None
 
-    currency = detect_currency(price_obj)
+    currency = detect_currency(price_obj, raw)
+    if not currency:
+        return None
+
     rate = fx_to_eur.get(currency)
     if not rate:
         return None
