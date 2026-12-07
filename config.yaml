@@ -1,0 +1,80 @@
+search:
+  queries:
+    - "toyota gt86"
+    - "subaru brz"
+    - "scion frs"
+  cities:
+    - berlin
+    - frankfurt
+    - munich
+    - hamburg
+    - warsaw
+    - krakow
+    - gdansk
+    - amsterdam
+    - brussels
+    - prague
+    - vienna
+    - paris
+    - lyon
+    - milan
+    - rome
+    - madrid
+    - vilnius
+    - riga
+    - tallinn
+    - stockholm
+  scrolls_per_query: 3
+  min_delay_sec: 2.0
+  max_delay_sec: 4.5
+
+filters:
+  min_eur: 3500
+  max_eur: 22000
+  junk_keywords:
+    - parting
+    - parts
+    - bumper
+    - headlight
+    - taillight
+    - wheel
+    - rims
+    - exhaust
+    - spoiler
+    - diffuser
+    - fender
+    - hood
+    - bonnet
+    - door
+    - mirror
+    - seat
+    - steering
+    - coilover
+    - caliper
+    - dalimis
+    - detales
+    - części
+    - czesci
+    - zderzak
+    - lampa
+    - felgi
+    - teile
+    - ersatzteile
+    - stoßstange
+    - stossstange
+    - pièces
+    - pieces
+    - despiece
+    - ricambi
+    - wanted
+    - wtb
+    - looking for
+    - szukam
+
+paths:
+  state_file: "data/fb_state.json"
+  db_path: "data/deals.db"
+  debug_dir: "debug"
+
+alerts:
+  webhook_url_env: "DISCORD_WEBHOOK_URL"
