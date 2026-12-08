@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 import json
 import re
@@ -45,10 +46,10 @@ COUNTRY_TO_CURRENCY = {
 
 FALLBACK_FX_TO_EUR = {
     "EUR": 1.0,
-    "PLN": 0.235,
-    "GBP": 1.19,
+    "PLN": 0.225,
+    "GBP": 1.20,
     "CHF": 1.07,
-    "CZK": 0.040,
+    "CZK": 0.041,
     "SEK": 0.088,
     "DKK": 0.134,
     "NOK": 0.085,
@@ -82,14 +83,27 @@ class Listing:
 def fetch_fx_rates() -> dict[str, float]:
     rates = dict(FALLBACK_FX_TO_EUR)
     try:
+        resp = requests.get("https://api.frankfurter.dev/v2/rates?base=EUR", timeout=10)
+        resp.raise_for_status()
+        for row in resp.json():
+            quote = str(row.get("quote", "")).upper()
+            per_eur = row.get("rate")
+            if quote and per_eur:
+                rates[quote] = 1.0 / float(per_eur)
+        return rates
+    except Exception:
+        pass
+
+    try:
         resp = requests.get("https://api.frankfurter.dev/v1/latest?base=EUR", timeout=10)
         resp.raise_for_status()
         for currency, per_eur in resp.json().get("rates", {}).items():
             if per_eur:
                 rates[currency.upper()] = 1.0 / float(per_eur)
-    except Exception:
-        pass
-    return rates
+        return rates
+    except Exception as exc:
+        print(f"[warn] Live FX fetch failed ({exc}); using fallback rates.")
+        return rates
 
 
 def build_junk_pattern(keywords: list[str]) -> re.Pattern:
@@ -144,7 +158,6 @@ def detect_currency(price_obj: dict, raw: dict) -> str | None:
     if country_code in COUNTRY_TO_CURRENCY:
         return COUNTRY_TO_CURRENCY[country_code]
 
-    # Bare digits with no symbol or country code -> assume EUR only if no letters/symbols exist
     if formatted and not re.search(r"[^\d\s.,']", formatted):
         return "EUR"
 
@@ -156,28 +169,38 @@ def normalize_listing(
     fx_to_eur: dict[str, float],
     filters: FilterConfig,
     junk_pattern: re.Pattern,
+    stats: Counter | None = None,
 ) -> Listing | None:
-    title = str(raw.get("marketplace_listing_title", "")).strip()
-    if not title or not MODEL_PATTERN.search(title) or junk_pattern.search(title):
+    def drop(reason: str) -> None:
+        if stats is not None:
+            stats[reason] += 1
         return None
+
+    title = str(raw.get("marketplace_listing_title", "")).strip()
+    if not title or not MODEL_PATTERN.search(title):
+        return drop("model_miss")
+    if junk_pattern.search(title):
+        return drop("junk_keyword")
 
     price_obj = raw.get("listing_price") or {}
     try:
         raw_price = float(str(price_obj.get("amount", 0)).replace(",", "").replace(" ", ""))
     except (TypeError, ValueError):
-        return None
+        return drop("bad_price")
 
     currency = detect_currency(price_obj, raw)
     if not currency:
-        return None
+        return drop("unknown_currency")
 
     rate = fx_to_eur.get(currency)
     if not rate:
-        return None
+        return drop(f"no_fx_{currency}")
 
     price_eur = round(raw_price * rate, 2)
-    if not (filters.min_eur <= price_eur <= filters.max_eur):
-        return None
+    if price_eur < filters.min_eur:
+        return drop("below_min_eur")
+    if price_eur > filters.max_eur:
+        return drop("above_max_eur")
 
     loc_obj = (raw.get("location") or {}).get("reverse_geocode") or {}
     location = ", ".join(filter(None, [loc_obj.get("city"), loc_obj.get("state")])) or "Unknown"
@@ -201,11 +224,17 @@ def normalize_listing(
 def normalize_batch(raw_listings: dict[str, dict], filters: FilterConfig) -> list[Listing]:
     fx_to_eur = fetch_fx_rates()
     junk_pattern = build_junk_pattern(filters.junk_keywords)
+    stats: Counter = Counter()
     results = []
     for raw in raw_listings.values():
-        item = normalize_listing(raw, fx_to_eur, filters, junk_pattern)
+        item = normalize_listing(raw, fx_to_eur, filters, junk_pattern, stats)
         if item is not None:
             results.append(item)
+
+    if stats:
+        summary = ", ".join(f"{k}={v}" for k, v in stats.most_common())
+        print(f"Filter drops ({sum(stats.values())}/{len(raw_listings)}): {summary}")
+
     return sorted(results, key=lambda x: x.price_eur)
 
 

@@ -57,7 +57,17 @@ def upsert_listings(conn: sqlite3.Connection, listings: list[Listing]) -> list[t
     return changes
 
 
-def get_top_deals(conn: sqlite3.Connection, limit: int = 15) -> list[sqlite3.Row]:
+def get_top_deals(
+    conn: sqlite3.Connection,
+    limit: int = 15,
+    max_eur: float | None = None,
+) -> list[sqlite3.Row]:
+    if max_eur is not None:
+        return conn.execute(
+            "SELECT price_eur, raw_price, currency, title, location, mileage, url "
+            "FROM listings WHERE price_eur <= ? ORDER BY price_eur ASC LIMIT ?",
+            (max_eur, limit),
+        ).fetchall()
     return conn.execute(
         "SELECT price_eur, raw_price, currency, title, location, mileage, url "
         "FROM listings ORDER BY price_eur ASC LIMIT ?",

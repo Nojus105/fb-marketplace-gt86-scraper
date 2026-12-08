@@ -34,7 +34,7 @@ def cmd_scan(args, cfg) -> None:
 
 def cmd_top(args, cfg) -> None:
     conn = init_db(cfg.paths.db_path)
-    rows = get_top_deals(conn, limit=args.limit)
+    rows = get_top_deals(conn, limit=args.limit, max_eur=cfg.filters.max_eur)
     conn.close()
 
     if not rows:

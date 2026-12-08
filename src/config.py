@@ -10,6 +10,7 @@ class SearchConfig:
     scrolls_per_query: int
     min_delay_sec: float
     max_delay_sec: float
+    concurrency: int = 3
 
 
 @dataclass(frozen=True)

@@ -9,8 +9,7 @@ USER_AGENT = (
 )
 
 
-def create_context(playwright, state_path: Path, headless: bool = True):
-    browser = playwright.chromium.launch(headless=headless)
+def _context_kwargs(state_path: Path) -> dict:
     kwargs = {
         "viewport": {"width": 1366, "height": 900},
         "locale": "en-US",
@@ -18,7 +17,18 @@ def create_context(playwright, state_path: Path, headless: bool = True):
     }
     if state_path.exists():
         kwargs["storage_state"] = str(state_path)
-    context = browser.new_context(**kwargs)
+    return kwargs
+
+
+def create_context(playwright, state_path: Path, headless: bool = True):
+    browser = playwright.chromium.launch(headless=headless)
+    context = browser.new_context(**_context_kwargs(state_path))
+    return browser, context
+
+
+async def create_async_context(playwright, state_path: Path, headless: bool = True):
+    browser = await playwright.chromium.launch(headless=headless)
+    context = await browser.new_context(**_context_kwargs(state_path))
     return browser, context
 
 

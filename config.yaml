@@ -4,33 +4,26 @@ search:
     - "subaru brz"
     - "scion frs"
   cities:
-    - berlin
-    - frankfurt
-    - munich
-    - hamburg
     - warsaw
     - krakow
     - gdansk
-    - amsterdam
-    - brussels
-    - prague
-    - vienna
-    - paris
-    - lyon
-    - milan
-    - rome
-    - madrid
     - vilnius
-    - riga
-    - tallinn
+    - prague
+    - frankfurt
+    - vienna
+    - amsterdam
+    - paris
+    - milan
+    - madrid
     - stockholm
   scrolls_per_query: 3
-  min_delay_sec: 2.0
-  max_delay_sec: 4.5
+  concurrency: 3
+  min_delay_sec: 0.6
+  max_delay_sec: 1.2
 
 filters:
   min_eur: 3500
-  max_eur: 22000
+  max_eur: 15000
   junk_keywords:
     - parting
     - parts
@@ -51,6 +44,13 @@ filters:
     - steering
     - coilover
     - caliper
+    - silnik
+    - motor
+    - engine
+    - variklis
+    - moteur
+    - skrzynia
+    - gearbox
     - dalimis
     - detales
     - części
@@ -70,13 +70,6 @@ filters:
     - wtb
     - looking for
     - szukam
-    - silnik
-    - motor
-    - engine
-    - variklis
-    - moteur
-    - skrzynia
-    - gearbox
 
 paths:
   state_file: "data/fb_state.json"
