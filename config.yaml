@@ -1,6 +1,7 @@
 search:
   queries:
     - "toyota gt86"
+    - "toyota 86"
     - "subaru brz"
     - "scion frs"
   cities:
@@ -12,6 +13,7 @@ search:
     - prague
     - frankfurt
     - vienna
+    - wien
     - amsterdam
     - paris
     - barcelona
@@ -20,8 +22,9 @@ search:
     - rome
     - bucharest
     - stockholm
+  radius_km: 500
   scrolls_per_query: 3
-  concurrency: 3
+  concurrency: 4
   min_delay_sec: 0.6
   max_delay_sec: 1.2
 
@@ -31,41 +34,12 @@ filters:
   junk_keywords:
     - parting
     - parts
-    - bumper
-    - headlight
-    - taillight
-    - wheel
-    - rims
-    - exhaust
-    - spoiler
-    - diffuser
-    - fender
-    - hood
-    - bonnet
-    - door
-    - mirror
-    - seat
-    - steering
-    - coilover
-    - caliper
-    - silnik
-    - motor
-    - engine
-    - variklis
-    - moteur
-    - skrzynia
-    - gearbox
     - dalimis
     - detales
     - części
     - czesci
-    - zderzak
-    - lampa
-    - felgi
     - teile
     - ersatzteile
-    - stoßstange
-    - stossstange
     - pièces
     - pieces
     - despiece
@@ -74,6 +48,11 @@ filters:
     - wtb
     - looking for
     - szukam
+    - kupię
+    - kupie
+    - ieškau
+    - ieskau
+    - suche
 
 paths:
   state_file: "data/fb_state.json"

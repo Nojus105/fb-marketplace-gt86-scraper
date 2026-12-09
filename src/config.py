@@ -11,6 +11,7 @@ class SearchConfig:
     min_delay_sec: float
     max_delay_sec: float
     concurrency: int = 3
+    radius_km: int = 500
 
 
 @dataclass(frozen=True)

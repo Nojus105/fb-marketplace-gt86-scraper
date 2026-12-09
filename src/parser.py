@@ -5,7 +5,17 @@ import re
 import requests
 from src.config import FilterConfig, load_config
 
-MODEL_PATTERN = re.compile(r"\b(gt\s?86|brz|fr-?s|zn6|zc6)\b", re.IGNORECASE)
+MODEL_PATTERN = re.compile(
+    r"\b(gt[\s-]?86|gr[\s-]?86|toyota[\s-]+86|brz|fr[\s-]?s|zn6|zc6)\b",
+    re.IGNORECASE,
+)
+
+STANDALONE_PART_PREFIX = re.compile(
+    r"^\s*(silnik|variklis|engine|motor|moteur|skrzynia|gearbox|transmission|"
+    r"buda|karoseria|rolling\s+shell|shell|bumper|zderzak|exhaust|wydech|"
+    r"auspuff|coilover\w*|wheels?|rims?|felgi)\b",
+    re.IGNORECASE,
+)
 
 CURRENCY_CODE_PATTERN = re.compile(
     r"(?<![A-Za-z])("
@@ -179,7 +189,7 @@ def normalize_listing(
     title = str(raw.get("marketplace_listing_title", "")).strip()
     if not title or not MODEL_PATTERN.search(title):
         return drop("model_miss")
-    if junk_pattern.search(title):
+    if junk_pattern.search(title) or STANDALONE_PART_PREFIX.search(title):
         return drop("junk_keyword")
 
     price_obj = raw.get("listing_price") or {}
@@ -221,13 +231,17 @@ def normalize_listing(
     )
 
 
-def normalize_batch(raw_listings: dict[str, dict], filters: FilterConfig) -> list[Listing]:
-    fx_to_eur = fetch_fx_rates()
+def normalize_batch(
+    raw_listings: dict[str, dict],
+    filters: FilterConfig,
+    fx_to_eur: dict[str, float] | None = None,
+) -> list[Listing]:
+    rates = fx_to_eur or fetch_fx_rates()
     junk_pattern = build_junk_pattern(filters.junk_keywords)
     stats: Counter = Counter()
     results = []
     for raw in raw_listings.values():
-        item = normalize_listing(raw, fx_to_eur, filters, junk_pattern, stats)
+        item = normalize_listing(raw, rates, filters, junk_pattern, stats)
         if item is not None:
             results.append(item)
 

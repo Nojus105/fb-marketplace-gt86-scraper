@@ -2,8 +2,8 @@ import argparse
 from src.browser import interactive_login, verify_session
 from src.collector import collect_all
 from src.config import load_config
-from src.parser import normalize_batch
-from src.storage import get_top_deals, init_db, upsert_listings
+from src.parser import fetch_fx_rates, normalize_batch
+from src.storage import get_top_deals, init_db, mark_missed_scans, upsert_listings
 
 
 def cmd_auth(args, cfg) -> None:
@@ -17,11 +17,14 @@ def cmd_auth(args, cfg) -> None:
 
 def cmd_scan(args, cfg) -> None:
     cities = [args.city] if args.city else None
-    raw = collect_all(cfg, cities=cities, dump_debug=args.debug)
-    listings = normalize_batch(raw, cfg.filters)
+    fx_to_eur = fetch_fx_rates()
+    raw = collect_all(cfg, cities=cities, fx_to_eur=fx_to_eur, dump_debug=args.debug)
+    listings = normalize_batch(raw, cfg.filters, fx_to_eur=fx_to_eur)
 
     conn = init_db(cfg.paths.db_path)
     changes = upsert_listings(conn, listings)
+    if not args.city and listings:
+        mark_missed_scans(conn, {d.id for d in listings})
     conn.close()
 
     print(f"\nValid listings: {len(listings)} | New or price drops: {len(changes)}\n")
@@ -34,16 +37,22 @@ def cmd_scan(args, cfg) -> None:
 
 def cmd_top(args, cfg) -> None:
     conn = init_db(cfg.paths.db_path)
-    rows = get_top_deals(conn, limit=args.limit, max_eur=cfg.filters.max_eur)
+    rows = get_top_deals(
+        conn,
+        limit=args.limit,
+        max_eur=cfg.filters.max_eur,
+        include_inactive=args.all,
+    )
     conn.close()
 
     if not rows:
-        print("No listings stored yet. Run `python3 -m src.main scan` first.")
+        print("No active listings stored yet. Run `python3 -m src.main scan` first.")
         return
 
     for row in rows:
+        stale = " [STALE]" if row["missed_scans"] >= 2 else ""
         print(
-            f"€{row['price_eur']:,.0f} ({row['raw_price']:,.0f} {row['currency']}) | "
+            f"€{row['price_eur']:,.0f} ({row['raw_price']:,.0f} {row['currency']}){stale} | "
             f"{row['title']} | {row['location']} | {row['mileage']}\n  {row['url']}"
         )
 
@@ -62,6 +71,7 @@ def main() -> None:
 
     p_top = sub.add_parser("top")
     p_top.add_argument("--limit", type=int, default=15)
+    p_top.add_argument("--all", action="store_true", help="Include listings missed in 2+ full scans")
 
     args = parser.parse_args()
     cfg = load_config(args.config)
