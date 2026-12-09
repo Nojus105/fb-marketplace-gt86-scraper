@@ -41,92 +41,70 @@ def parse_payload_text(text: str, found: dict[str, dict]) -> None:
             continue
 
 
-async def _worker(
-    context,
-    queue: asyncio.Queue,
+async def _scrape_query(
+    page,
+    city: str,
+    query: str,
     cfg: AppConfig,
-    collected: dict[str, dict],
-) -> None:
-    page = await context.new_page()
-    current_found: dict[str, dict] = {}
-    gql_received = asyncio.Event()
+) -> dict[str, dict]:
+    local_found: dict[str, dict] = {}
+    new_items_event = asyncio.Event()
 
     async def handle_response(resp) -> None:
         if "/api/graphql/" in resp.url and resp.status == 200:
-            target = current_found
             try:
                 text = await resp.text()
                 if "marketplace_listing_title" in text:
-                    parse_payload_text(text, target)
-                    if target is current_found:
-                        gql_received.set()
+                    before_count = len(local_found)
+                    parse_payload_text(text, local_found)
+                    if len(local_found) > before_count:
+                        new_items_event.set()
             except Exception:
                 pass
 
     page.on("response", handle_response)
+    url_min_price = max(0, int(cfg.filters.min_eur * 0.7))
+    url = (
+        f"https://www.facebook.com/marketplace/{city}/search/"
+        f"?query={quote_plus(query)}&minPrice={url_min_price}&exact=false"
+    )
 
     try:
-        while True:
-            try:
-                city, query = queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
+        await page.goto(url, wait_until="domcontentloaded", timeout=25000)
 
-            local_found: dict[str, dict] = {}
-            current_found = local_found
-            gql_received.clear()
-
-            url = (
-                f"https://www.facebook.com/marketplace/{city}/search/"
-                f"?query={quote_plus(query)}&sortBy=price_ascend&exact=false"
+        try:
+            await page.locator('a[href*="/marketplace/item/"]').first.wait_for(
+                state="attached", timeout=4000
             )
+        except Exception:
+            pass
+
+        blobs = await page.evaluate(SSR_EXTRACT_JS)
+        for blob in blobs:
+            parse_payload_text(blob, local_found)
+
+        if len(local_found) < 5:
+            new_items_event.clear()
             try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                await asyncio.wait_for(new_items_event.wait(), timeout=2.5)
+            except asyncio.TimeoutError:
+                pass
 
+        if local_found:
+            for _ in range(cfg.search.scrolls_per_query):
+                new_items_event.clear()
+                await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                await page.mouse.wheel(0, 1200)
                 try:
-                    await page.locator('a[href*="/marketplace/item/"]').first.wait_for(
-                        state="attached", timeout=3500
-                    )
-                except Exception:
-                    pass
-
-                blobs = await page.evaluate(SSR_EXTRACT_JS)
-                for blob in blobs:
-                    parse_payload_text(blob, local_found)
-
-                if not local_found:
-                    try:
-                        await asyncio.wait_for(gql_received.wait(), timeout=2.5)
-                    except asyncio.TimeoutError:
-                        pass
-
-                if local_found:
-                    for _ in range(cfg.search.scrolls_per_query):
-                        pre_scroll = len(local_found)
-                        gql_received.clear()
-                        await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                        await page.mouse.wheel(0, 800)
-                        try:
-                            await asyncio.wait_for(gql_received.wait(), timeout=2.5)
-                        except asyncio.TimeoutError:
-                            break
-                        if len(local_found) == pre_scroll:
-                            break
-
-                added = sum(1 for lid in local_found if lid not in collected)
-                collected.update(local_found)
-                print(
-                    f"[{city}] '{query}' -> {len(local_found)} fetched "
-                    f"(+{added} new, total: {len(collected)})"
-                )
-            except Exception as exc:
-                print(f"[warn] {city} / {query}: {exc}")
-            finally:
-                queue.task_done()
-
-            await asyncio.sleep(random.uniform(cfg.search.min_delay_sec, cfg.search.max_delay_sec))
+                    await asyncio.wait_for(new_items_event.wait(), timeout=2.5)
+                except asyncio.TimeoutError:
+                    break
+    except Exception as exc:
+        print(f"[warn] {city} / {query}: {exc}")
     finally:
-        await page.close()
+        page.remove_listener("response", handle_response)
+
+    return local_found
 
 
 async def _collect_all_async(
@@ -145,12 +123,7 @@ async def _collect_all_async(
     if dump_debug:
         cfg.paths.debug_dir.mkdir(parents=True, exist_ok=True)
 
-    queue: asyncio.Queue = asyncio.Queue()
-    for city in target_cities:
-        for query in target_queries:
-            queue.put_nowait((city, query))
-
-    worker_count = max(1, min(cfg.search.concurrency, queue.qsize()))
+    worker_count = max(1, min(cfg.search.concurrency, len(target_queries)))
 
     async def route_filter(route) -> None:
         req = route.request
@@ -162,10 +135,28 @@ async def _collect_all_async(
     async with async_playwright() as p:
         browser, context = await create_async_context(p, cfg.paths.state_file, headless=True)
         await context.route("**/*", route_filter)
-        await asyncio.gather(*[
-            _worker(context, queue, cfg, collected) for _ in range(worker_count)
-        ])
-        await browser.close()
+        pages = [await context.new_page() for _ in range(worker_count)]
+
+        try:
+            for city in target_cities:
+                for i in range(0, len(target_queries), worker_count):
+                    batch = target_queries[i : i + worker_count]
+                    results = await asyncio.gather(*[
+                        _scrape_query(pages[idx], city, q, cfg)
+                        for idx, q in enumerate(batch)
+                    ])
+                    for q, local_found in zip(batch, results):
+                        added = sum(1 for lid in local_found if lid not in collected)
+                        collected.update(local_found)
+                        print(
+                            f"[{city}] '{q}' -> {len(local_found)} fetched "
+                            f"(+{added} new, total: {len(collected)})"
+                        )
+                await asyncio.sleep(random.uniform(cfg.search.min_delay_sec, cfg.search.max_delay_sec))
+        finally:
+            for page in pages:
+                await page.close()
+            await browser.close()
 
     if dump_debug:
         out_path = cfg.paths.debug_dir / "last_raw_listings.json"
@@ -186,5 +177,5 @@ def collect_all(
 
 if __name__ == "__main__":
     cfg = load_config()
-    raw = collect_all(cfg, cities=["warsaw"], queries=["toyota gt86"], dump_debug=True)
+    raw = collect_all(cfg, cities=["vilnius"], queries=["subaru brz"], dump_debug=True)
     print(f"Collected {len(raw)} raw listings.")
